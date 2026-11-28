@@ -8,7 +8,7 @@ Status: **V1 implemented** — see `README.md` for build, verification, and laun
 - Free-text topic, configurable refresh (hourly default), optional Start with Windows, primary-screen sizing; multi-monitor and favorites remain v2.
 - Unsplash adapter retained for separately authorized use. Current Unsplash guidelines exclude wallpaper apps, so this is not ready for public distribution with that source.
 - Added a local-folder source so the product can operate without online credentials. Local topics match filenames; an empty topic selects from the entire folder.
-- Access key comes from `UNSPLASH_ACCESS_KEY`, a Git-ignored `.env.local` file, or a masked session-only setup dialog, never source code or settings.
+- Access key is saved per user in Windows Credential Manager. Existing environment or `.env.local` keys are imported automatically; Configure API saves replacements for future logins. Keys are never written to source code or settings.json.
 - Runtime data lives under `%LocalAppData%\FrameShift\`, with settings and a ten-image cache.
 - Automated checks cover the API contract, state preservation on failure, concurrency, cancellation, cache retention, settings recovery, and native image preparation. Real wallpaper application and a full-hour timer still require manual acceptance.
 

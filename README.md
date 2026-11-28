@@ -31,15 +31,17 @@ Right-click the ring and choose **Photo source → Local photo folder…**. Supp
 
 ### 🌄 Unsplash
 
-Create `.env.local` in the project folder when running from source, or beside `FrameShift.exe` for a release:
+Open **Settings → Configure API…**, enter your key, and select **Save key**. Windows Credential Manager remembers it after app restarts and reboots.
+
+You can also create `.env.local` in the project folder when running from source, or beside `FrameShift.exe` for a release:
 
 ```dotenv
 UNSPLASH_ACCESS_KEY=your-access-key
 ```
 
-Use `.env.local.example` as a template. Restart after changing the file. Keep your key private; `.env.local` is excluded from Git and is not copied into releases.
+An existing file or `UNSPLASH_ACCESS_KEY` environment value is imported automatically on the first launch without a saved key. Saved keys take priority after that; use **Configure API…** to replace one. Keys are saved per Windows account on this computer, never in `settings.json` or the executable.
 
-An environment variable with the same name overrides the file. **Settings → Configure API…** lets you enter a key for the current session only.
+Use `.env.local.example` as a template if needed. Keep `.env.local` private; it is excluded from Git and is not copied into releases.
 
 Choose **Photo source → Unsplash** to use it. Unsplash's [API guidelines](https://help.unsplash.com/en/articles/2511245-unsplash-api-guidelines) exclude wallpaper apps; this integration requires separate authorization.
 
@@ -51,7 +53,7 @@ Choose **Photo source → Unsplash** to use it. Unsplash's [API guidelines](http
 | ☰ Right-click the ring | Open the menu |
 | 🔎 Change topic… | Choose a subject or local filename filter |
 | 🖼️ Photo source | Choose a source; open photo and photographer links |
-| 🔑 Settings → Configure API… | Enter a session key |
+| 🔑 Settings → Configure API… | Save your API key for future launches |
 | ⏱️ Settings → Refresh interval | Choose manual, 15/30 minutes, 1/3/6 hours, or daily |
 | 🪟 Settings → Start with Windows | Enable or disable launch at login |
 | ⏻ Exit | Close the app |
@@ -64,19 +66,17 @@ Choose **Photo source → Unsplash** to use it. Unsplash's [API guidelines](http
 
 ## 📦 Build a release
 
-Standalone (.NET included):
-
 ```powershell
-dotnet publish FrameShift/FrameShift.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/win-x64-self-contained
+.\tools\publish-release.ps1
 ```
 
-Smaller build (requires .NET 10 Desktop Runtime x64):
+Each run removes old build folders under `artifacts`, refreshes `artifacts/releases`, and creates the current **Standalone** and **Small** ZIPs. Temporary build files are removed afterward. Folders containing a running app, the Windows startup executable, or a private key file are kept.
 
-```powershell
-dotnet publish FrameShift/FrameShift.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o artifacts/win-x64-small
-```
+Run the installed app from a permanent folder outside `artifacts` so its old build folders can be cleaned too. ZIPs contain only the executable and an empty key template.
 
-Keep the executable in a permanent folder before enabling **Start with Windows**. Enable it again if you move the app.
+If NuGet is unavailable, add `-Offline` to use already-cached dependencies.
+
+Keep the extracted executable in a permanent folder before enabling **Start with Windows**. Enable it again if you move the app.
 
 ## ✅ Run checks
 
@@ -85,4 +85,4 @@ dotnet run --project FrameShift.Tests/FrameShift.Tests.csproj -c Release
 dotnet run --project FrameShift.Windows.Tests/FrameShift.Windows.Tests.csproj -c Release
 ```
 
-Checks use fake network responses and do not change your wallpaper or startup registration. See [PRODUCT_PLAN.md](PRODUCT_PLAN.md) for the product plan.
+Checks use fake network responses and do not change your wallpaper or startup registration. The Windows credential check creates and removes a temporary dummy credential without touching your real API key. See [PRODUCT_PLAN.md](PRODUCT_PLAN.md) for the product plan.

@@ -22,7 +22,7 @@ internal sealed class InputDialog : Form
             UseSystemPasswordChar = secret, MaxLength = secret ? 256 : 200 };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Size = new Size(90, 32),
             Location = new Point(256, ClientSize.Height - 52) };
-        var accept = new Button { Text = secret ? "Use key" : "Apply topic", DialogResult = DialogResult.OK,
+        var accept = new Button { Text = secret ? "Save key" : "Apply topic", DialogResult = DialogResult.OK,
             Size = new Size(96, 32), Location = new Point(352, ClientSize.Height - 52) };
         Controls.AddRange([label, input, cancel, accept]);
         AcceptButton = accept;

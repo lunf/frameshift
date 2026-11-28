@@ -9,13 +9,18 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--read-test-credential")
+        {
+            if (!args[1].StartsWith("FrameShift.Tests.ApiKey.", StringComparison.Ordinal)) return 2;
+            return new WindowsAccessKeyStore(args[1]).Load() == "test-only-not-a-real-api-key" ? 0 : 1;
+        }
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         if (args.Contains("--preview"))
         {
             using var dialog = new InputDialog("Unsplash API setup",
-                "Use this integration only with separate Unsplash authorization for wallpaper use.\n\nEnter an access key for this session, or set UNSPLASH_ACCESS_KEY before launching for future sessions. Keys are never written to settings.", "", secret: true);
+                TrayApp.ApiSetupDescription, "", secret: true);
             dialog.ShowDialog();
             return 0;
         }
@@ -24,6 +29,7 @@ internal static class Program
         try
         {
             CheckStartupCommands(root);
+            CheckAccessKeyPersistence();
             using (var indicator = new LoadingIndicator(new Size(32, 32)))
             {
                 if (indicator.Frames.Length != 12) throw new Exception("Loading animation frames are missing.");
@@ -70,6 +76,38 @@ internal static class Program
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
         finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private static void CheckAccessKeyPersistence()
+    {
+        var target = "FrameShift.Tests.ApiKey." + Guid.NewGuid().ToString("N");
+        var store = new WindowsAccessKeyStore(target);
+        try
+        {
+            if (store.Load() is not null) throw new Exception("Temporary credential already exists.");
+            store.Save("test-only-not-a-real-api-key");
+            var executable = Environment.ProcessPath ?? throw new Exception("Could not locate the test executable.");
+            var start = new System.Diagnostics.ProcessStartInfo(executable)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+                start.ArgumentList.Add(typeof(Program).Assembly.Location);
+            start.ArgumentList.Add("--read-test-credential");
+            start.ArgumentList.Add(target);
+            using var child = System.Diagnostics.Process.Start(start) ?? throw new Exception("Could not start persistence check.");
+            if (!child.WaitForExit(10000)) { child.Kill(); throw new Exception("Persistence check timed out."); }
+            if (child.ExitCode != 0) throw new Exception("Saved key was not readable in a separate process.");
+            new WindowsAccessKeyStore(target).Save("updated-test-only-key");
+            if (new WindowsAccessKeyStore(target).Load() != "updated-test-only-key")
+                throw new Exception("Updated key was not persisted.");
+        }
+        finally { store.Delete(); }
+        if (store.Load() is not null) throw new Exception("Temporary credential was not cleaned up.");
+        Console.WriteLine("PASS Windows Credential Manager restores keys in a separate process, updates them, and cleans up the test credential");
     }
 
     private static void CheckStartupCommands(string root)

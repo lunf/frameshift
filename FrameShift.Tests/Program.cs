@@ -13,6 +13,8 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Local source filters filenames and leaves originals intact", LocalPhotos),
     ("Missing API key causes no network calls", MissingKey),
     ("Local key file loading, precedence, and safe format errors", LocalKeyConfiguration),
+    ("Saved API keys survive new app instances, moved folders, and stale file keys", SavedKeyPersistence),
+    ("Credential-store failures retain usable keys and report save failures", SavedKeyFailures),
     ("Refresh interval persistence, migration, validation, and failed saves", RefreshPreferences),
     ("Offline backoff, recovery reset, permanent errors, and manual mode", RetryScheduling),
     ("API rate limits and server failures provide retry classification", ApiRetryClassification),
@@ -283,6 +285,51 @@ static async Task InterruptedNetworkRead()
     }
 }
 
+static Task SavedKeyPersistence()
+{
+    using var temp = new Temp();
+    var oldFolder = Path.Combine(temp.Path, "old");
+    var movedFolder = Path.Combine(temp.Path, "moved");
+    Directory.CreateDirectory(oldFolder);
+    Directory.CreateDirectory(movedFolder);
+    File.WriteAllText(Path.Combine(oldFolder, ".env.local"), "UNSPLASH_ACCESS_KEY=file-key");
+    var memory = new Dictionary<string, string>();
+    var first = new FakeAccessKeyStore(memory);
+    Check(AccessKeyConfiguration.Load(oldFolder, oldFolder, null, first).Key == "file-key" && first.Saves == 1,
+        "Existing file key was not imported into persistent storage");
+    File.Delete(Path.Combine(oldFolder, ".env.local"));
+    var afterRestart = new FakeAccessKeyStore(memory);
+    Check(AccessKeyConfiguration.Load(movedFolder, temp.Path, null, afterRestart).Key == "file-key",
+        "A new app instance did not restore the saved key after moving folders");
+    afterRestart.Save("updated-key");
+    File.WriteAllText(Path.Combine(movedFolder, ".env.local"), "UNSPLASH_ACCESS_KEY=stale-file-key");
+    Check(AccessKeyConfiguration.Load(movedFolder, movedFolder, "stale-env-key", new FakeAccessKeyStore(memory)).Key == "updated-key",
+        "Settings key was overwritten on restart by an older environment or file key");
+    var empty = new FakeAccessKeyStore(new());
+    Check(AccessKeyConfiguration.Load(temp.Path, temp.Path, null, empty).Key is null && empty.Saves == 0,
+        "Missing keys should not create an empty credential");
+    return Task.CompletedTask;
+}
+
+static Task SavedKeyFailures()
+{
+    using var temp = new Temp();
+    var store = new FakeAccessKeyStore(new()) { FailSave = true };
+    var loaded = AccessKeyConfiguration.Load(temp.Path, temp.Path, "usable-key", store);
+    Check(loaded.Key == "usable-key" && loaded.Warning is not null && !loaded.Warning.Contains("usable-key"),
+        "Failed automatic migration must keep the key usable and show a safe warning");
+    var readFailure = new FakeAccessKeyStore(new()) { FailLoad = true };
+    loaded = AccessKeyConfiguration.Load(temp.Path, temp.Path, "fallback-key", readFailure);
+    Check(loaded.Key == "fallback-key" && loaded.Warning is not null && readFailure.Saves == 0,
+        "Credential read failure must use the fallback without overwriting an unreadable saved key");
+    var existing = new Dictionary<string, string> { ["key"] = "previous-key" };
+    store = new FakeAccessKeyStore(existing) { FailSave = true };
+    try { store.Save("replacement-key"); throw new Exception("Expected credential save failure"); }
+    catch (System.ComponentModel.Win32Exception) { }
+    Check(existing["key"] == "previous-key", "Failed save replaced a previously stored key");
+    return Task.CompletedTask;
+}
+
 static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
 static async Task Throws<T>(Func<Task> work) where T : Exception
 {
@@ -341,5 +388,23 @@ sealed class InterruptedStream : MemoryStream
         delivered = true;
         buffer.Span[0] = 42;
         return ValueTask.FromResult(1);
+    }
+}
+
+sealed class FakeAccessKeyStore(Dictionary<string, string> memory) : IAccessKeyStore
+{
+    public bool FailLoad { get; init; }
+    public bool FailSave { get; init; }
+    public int Saves { get; private set; }
+    public string? Load()
+    {
+        if (FailLoad) throw new System.ComponentModel.Win32Exception(5);
+        return memory.GetValueOrDefault("key");
+    }
+    public void Save(string key)
+    {
+        if (FailSave) throw new System.ComponentModel.Win32Exception(5);
+        memory["key"] = key;
+        Saves++;
     }
 }

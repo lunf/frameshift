@@ -2,9 +2,45 @@ namespace FrameShift.Core;
 
 public sealed record AccessKeyResult(string? Key, string? Warning = null);
 
+public interface IAccessKeyStore
+{
+    string? Load();
+    void Save(string key);
+}
+
 public static class AccessKeyConfiguration
 {
-    public static AccessKeyResult Load(string appDirectory, string workingDirectory, string? environmentKey)
+    public static AccessKeyResult Load(string appDirectory, string workingDirectory, string? environmentKey,
+        IAccessKeyStore? keyStore = null)
+    {
+        if (keyStore is null) return LoadFromFiles(appDirectory, workingDirectory, environmentKey);
+        try
+        {
+            var saved = keyStore.Load();
+            if (!string.IsNullOrWhiteSpace(saved)) return new(saved.Trim());
+        }
+        catch (Exception ex) when (IsStorageFailure(ex))
+        {
+            var fallback = LoadFromFiles(appDirectory, workingDirectory, environmentKey);
+            return fallback with { Warning = fallback.Warning ?? "The saved API key could not be read. Check Settings → Configure API. Any available environment or file key will be used." };
+        }
+
+        var configuration = LoadFromFiles(appDirectory, workingDirectory, environmentKey);
+        if (!string.IsNullOrWhiteSpace(configuration.Key))
+        {
+            try { keyStore.Save(configuration.Key); }
+            catch (Exception ex) when (IsStorageFailure(ex))
+            {
+                return configuration with { Warning = "The API key was loaded, but Windows could not remember it for future launches. Try saving it in Settings → Configure API." };
+            }
+        }
+        return configuration;
+    }
+
+    private static bool IsStorageFailure(Exception error) => error is IOException or UnauthorizedAccessException or
+        System.ComponentModel.Win32Exception or System.Security.SecurityException or ArgumentException;
+
+    private static AccessKeyResult LoadFromFiles(string appDirectory, string workingDirectory, string? environmentKey)
     {
         if (!string.IsNullOrWhiteSpace(environmentKey)) return new(environmentKey.Trim());
 
@@ -31,7 +67,7 @@ public static class AccessKeyConfiguration
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            { return new(null, "Could not read .env.local. Check its file permissions, or enter a session key using API setup."); }
+            { return new(null, "Could not read .env.local. Check its file permissions, or save a key using Settings → Configure API."); }
         }
         return new(null);
     }

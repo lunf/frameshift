@@ -5,6 +5,8 @@ namespace FrameShift;
 
 internal sealed class TrayApp : ApplicationContext
 {
+    internal const string ApiSetupDescription = "Save your Unsplash access key securely in Windows Credential Manager. It will be reused after restarting Windows. Existing .env.local keys are imported automatically. The key is never written to settings.json.";
+    private readonly IAccessKeyStore keyStore = new WindowsAccessKeyStore();
     private readonly NotifyIcon tray;
     private readonly Icon trayIcon;
     private readonly LoadingIndicator loading = new(SystemInformation.SmallIconSize);
@@ -30,7 +32,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly ToolStripMenuItem credit = new("Photographer credit") { Enabled = false };
     private readonly ToolStripMenuItem photoLink = new("View photo on Unsplash") { Enabled = false };
     private readonly ToolStripMenuItem setup = new("Configure API…");
-    private string? sessionKey;
+    private string? accessKey;
     private bool busy;
     private bool dialogOpen;
     private bool exiting;
@@ -41,8 +43,8 @@ internal sealed class TrayApp : ApplicationContext
     public TrayApp()
     {
         var keyConfiguration = AccessKeyConfiguration.Load(AppContext.BaseDirectory, Environment.CurrentDirectory,
-            Environment.GetEnvironmentVariable("UNSPLASH_ACCESS_KEY"));
-        sessionKey = keyConfiguration.Key;
+            Environment.GetEnvironmentVariable("UNSPLASH_ACCESS_KEY"), keyStore);
+        accessKey = keyConfiguration.Key;
         var store = new SettingsStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FrameShift"));
         controller = new(store, store.Load(), new Wallpaper());
         schedule = new(controller.CurrentSettings.IntervalMinutes);
@@ -130,7 +132,7 @@ internal sealed class TrayApp : ApplicationContext
         {
             IPhotoSource source = candidate.Source == "Local"
                 ? new LocalFolderSource(candidate.LocalFolder ?? "")
-                : new UnsplashSource(api, images, () => sessionKey);
+                : new UnsplashSource(api, images, () => accessKey);
             var bounds = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
             var result = await controller.RefreshAsync(source, candidate, bounds.Width, bounds.Height, shutdown.Token);
             if (result is not null && !exiting)
@@ -239,11 +241,25 @@ internal sealed class TrayApp : ApplicationContext
         try
         {
             using var dialog = new InputDialog("Unsplash API setup",
-                "Enter an access key for this session. For future launches, set UNSPLASH_ACCESS_KEY in .env.local beside the app or in your project folder. An environment variable overrides the file. Keys are never written to settings.", sessionKey ?? "", secret: true);
+                ApiSetupDescription, accessKey ?? "", secret: true);
             if (dialog.ShowDialog() == DialogResult.OK)
             {
-                sessionKey = dialog.Value;
-                Notify("Session key updated. Choose Next wallpaper to try it.", ToolTipIcon.Info);
+                if (string.IsNullOrWhiteSpace(dialog.Value))
+                {
+                    Notify("Enter an access key. Your previous key has been kept.", ToolTipIcon.Warning);
+                    return;
+                }
+                try
+                {
+                    keyStore.Save(dialog.Value);
+                    accessKey = dialog.Value;
+                    Notify("API key saved for future launches, including after reboot. Choose Next wallpaper to try it.", ToolTipIcon.Info);
+                }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or
+                    UnauthorizedAccessException or System.Security.SecurityException or ArgumentException)
+                {
+                    Notify("Windows could not save the API key. Your previous key has been kept. Try again before closing the app.", ToolTipIcon.Warning);
+                }
             }
         }
         finally { EndDialog(); }
