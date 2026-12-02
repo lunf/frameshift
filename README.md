@@ -1,6 +1,6 @@
 ![Frame Shift preview](FrameShift/Assets/app-preview.png)
 
-# Frame Shift v1.20
+# Frame Shift v1.2.1
 
 A lightweight Windows tray app that updates your desktop wallpaper with photos from the Unsplash API.
 
@@ -11,7 +11,7 @@ A lightweight Windows tray app that updates your desktop wallpaper with photos f
 - **Standalone — .NET included:** runs without installing .NET.
 - **Small — requires .NET 10:** install the [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) first.
 
-Release files are in `artifacts/releases` and include `v1.20` in their names.
+Release files are in `artifacts/releases` and include `v1.2.1` in their names.
 
 **💻 Run from source:** install the .NET 10 SDK, open a terminal in the project folder, and run:
 
