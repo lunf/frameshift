@@ -19,8 +19,11 @@ public sealed class PhotoSourceException(string message, bool isTransient = fals
     public TimeSpan? RetryAfter { get; } = retryAfter;
 }
 
-public sealed class UnsplashSource(HttpClient api, HttpClient images, Func<string?> accessKey) : IPhotoSource
+public sealed class UnsplashSource(HttpClient api, HttpClient images, Func<string?> accessKey,
+    TimeSpan? stallTimeout = null) : IPhotoSource
 {
+    private readonly TimeSpan stallLimit = stallTimeout ?? TimeSpan.FromSeconds(30);
+
     public async Task<Photo> FetchAsync(string topic, int width, int height, CancellationToken token)
     {
         var key = accessKey()?.Trim();
@@ -60,9 +63,12 @@ public sealed class UnsplashSource(HttpClient api, HttpClient images, Func<strin
         var buffer = new byte[81920];
         long total = 0;
         int read;
+        // HttpClient.Timeout ends at the response headers, so a silent connection must be timed out here.
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(token);
         while (true)
         {
-            try { read = await input.ReadAsync(buffer, token); }
+            stall.CancelAfter(stallLimit);
+            try { read = await input.ReadAsync(buffer, stall.Token); }
             catch (IOException ex) { throw new HttpRequestException("The photo download was interrupted.", ex); }
             if (read == 0) break;
             total += read;

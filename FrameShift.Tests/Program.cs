@@ -19,6 +19,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("Offline backoff, recovery reset, permanent errors, and manual mode", RetryScheduling),
     ("API rate limits and server failures provide retry classification", ApiRetryClassification),
     ("Interrupted network reads are retryable and remove partial images", InterruptedNetworkRead),
+    ("Stalled downloads time out, retry, and remove partial images", StalledDownload),
 };
 var failed = 0;
 foreach (var test in tests)
@@ -285,6 +286,26 @@ static async Task InterruptedNetworkRead()
     }
 }
 
+static async Task StalledDownload()
+{
+    using var temp = new Temp();
+    using var api = new HttpClient(new Handler(request => Json(request.RequestUri!.AbsolutePath.Contains("download") ? "{}" : PhotoJson())));
+    using var images = new HttpClient(new Handler(_ => new(HttpStatusCode.OK) { Content = new StreamContent(new StalledStream()) }));
+    var controller = new WallpaperController(new(temp.Path), new(), new Target());
+    var source = new UnsplashSource(api, images, () => "fake", TimeSpan.FromMilliseconds(100));
+    try
+    {
+        await controller.RefreshAsync(source, new(), 100, 100, default).WaitAsync(TimeSpan.FromSeconds(10));
+        throw new Exception("Expected the stalled download to time out");
+    }
+    catch (OperationCanceledException ex)
+    {
+        Check(RefreshSchedule.RetryDelay(ex, 1) == TimeSpan.FromMinutes(1), "Stalled download did not schedule a network retry");
+        Check(!Directory.EnumerateFiles(controller.CacheDirectory).Any(), "Stalled download left a partial file");
+    }
+    Check(await controller.RefreshAsync(new FakeSource(), new(), 100, 100, default) is not null, "Stalled download blocked the next refresh");
+}
+
 static Task SavedKeyPersistence()
 {
     using var temp = new Temp();
@@ -322,6 +343,9 @@ static Task SavedKeyFailures()
     loaded = AccessKeyConfiguration.Load(temp.Path, temp.Path, "fallback-key", readFailure);
     Check(loaded.Key == "fallback-key" && loaded.Warning is not null && readFailure.Saves == 0,
         "Credential read failure must use the fallback without overwriting an unreadable saved key");
+    var damaged = new FakeAccessKeyStore(new()) { LoadError = new InvalidDataException("damaged") };
+    loaded = AccessKeyConfiguration.Load(temp.Path, temp.Path, null, damaged);
+    Check(loaded.Key is null && loaded.Warning is not null, "A damaged saved key must show a warning instead of crashing");
     var existing = new Dictionary<string, string> { ["key"] = "previous-key" };
     store = new FakeAccessKeyStore(existing) { FailSave = true };
     try { store.Save("replacement-key"); throw new Exception("Expected credential save failure"); }
@@ -391,13 +415,27 @@ sealed class InterruptedStream : MemoryStream
     }
 }
 
+sealed class StalledStream : MemoryStream
+{
+    private bool delivered;
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        if (delivered) await Task.Delay(Timeout.Infinite, cancellationToken);
+        delivered = true;
+        buffer.Span[0] = 42;
+        return 1;
+    }
+}
+
 sealed class FakeAccessKeyStore(Dictionary<string, string> memory) : IAccessKeyStore
 {
     public bool FailLoad { get; init; }
+    public Exception? LoadError { get; init; }
     public bool FailSave { get; init; }
     public int Saves { get; private set; }
     public string? Load()
     {
+        if (LoadError is not null) throw LoadError;
         if (FailLoad) throw new System.ComponentModel.Win32Exception(5);
         return memory.GetValueOrDefault("key");
     }
