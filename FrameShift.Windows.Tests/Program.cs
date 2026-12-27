@@ -66,6 +66,8 @@ internal static class Program
             if (!applied || Directory.GetFiles(root).Length != 1) throw new Exception("Image preparation did not clean up.");
             Console.WriteLine("PASS native image decoding, JPEG conversion, primary-display sizing, and center crop");
 
+            CheckPhotoOrientation(root);
+
             File.WriteAllText(path, "invalid image");
             applied = false;
             try { new Wallpaper(_ => applied = true).Apply(path, 160, 90); }
@@ -76,6 +78,62 @@ internal static class Program
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
         finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private static void CheckPhotoOrientation(string root)
+    {
+        // Stored corners, clockwise from top left, and where each EXIF orientation should display them.
+        var stored = new[] { Color.Red, Color.Lime, Color.Blue, Color.White };
+        var expected = new Dictionary<ushort, int[]>
+        {
+            [1] = [0, 1, 2, 3], [2] = [1, 0, 3, 2], [3] = [2, 3, 0, 1], [4] = [3, 2, 1, 0],
+            [5] = [0, 3, 2, 1], [6] = [3, 0, 1, 2], [7] = [2, 1, 0, 3], [8] = [1, 2, 3, 0]
+        };
+        foreach (var (orientation, corners) in expected)
+        {
+            var path = Path.Combine(root, "oriented.jpg");
+            using (var source = new Bitmap(160, 80))
+            {
+                using (var graphics = Graphics.FromImage(source))
+                {
+                    var points = new[] { new Point(0, 0), new Point(80, 0), new Point(80, 40), new Point(0, 40) };
+                    for (var i = 0; i < points.Length; i++)
+                    {
+                        using var brush = new SolidBrush(stored[i]);
+                        graphics.FillRectangle(brush, new Rectangle(points[i], new Size(80, 40)));
+                    }
+                }
+                using var encoded = new MemoryStream();
+                source.Save(encoded, ImageFormat.Jpeg);
+                File.WriteAllBytes(path, AddOrientation(encoded.ToArray(), orientation));
+            }
+            using (var check = Image.FromFile(path))
+                if (!check.PropertyIdList.Contains(0x0112)) throw new Exception("The test photo has no orientation tag.");
+            var (width, height) = orientation >= 5 ? (80, 160) : (160, 80);
+            new Wallpaper(imagePath =>
+            {
+                using var image = new Bitmap(imagePath);
+                var samples = new[] { image.GetPixel(width / 4, height / 4), image.GetPixel(width * 3 / 4, height / 4),
+                    image.GetPixel(width * 3 / 4, height * 3 / 4), image.GetPixel(width / 4, height * 3 / 4) };
+                for (var i = 0; i < samples.Length; i++)
+                {
+                    var want = stored[corners[i]];
+                    if (Math.Abs(samples[i].R - want.R) > 40 || Math.Abs(samples[i].G - want.G) > 40 || Math.Abs(samples[i].B - want.B) > 40)
+                        throw new Exception($"EXIF orientation {orientation} was not applied correctly.");
+                }
+            }).Apply(path, width, height);
+            File.Delete(path);
+        }
+        Console.WriteLine("PASS all eight EXIF orientations display upright");
+    }
+
+    private static byte[] AddOrientation(byte[] jpeg, ushort orientation)
+    {
+        // A minimal little-endian EXIF segment holding only the orientation, placed after any JFIF header.
+        byte[] exif = [0xFF, 0xE1, 0, 34, .. "Exif\0\0"u8, .. "II"u8, 42, 0, 8, 0, 0, 0, 1, 0,
+            0x12, 0x01, 3, 0, 1, 0, 0, 0, (byte)orientation, 0, 0, 0, 0, 0, 0, 0];
+        var position = jpeg[2] == 0xFF && jpeg[3] == 0xE0 ? 4 + (jpeg[4] << 8 | jpeg[5]) : 2;
+        return [.. jpeg[..position], .. exif, .. jpeg[position..]];
     }
 
     private static void CheckAccessKeyPersistence()

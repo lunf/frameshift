@@ -37,7 +37,7 @@ public static class AccessKeyConfiguration
         return configuration;
     }
 
-    private static bool IsStorageFailure(Exception error) => error is IOException or UnauthorizedAccessException or
+    private static bool IsStorageFailure(Exception error) => error is IOException or InvalidDataException or UnauthorizedAccessException or
         System.ComponentModel.Win32Exception or System.Security.SecurityException or ArgumentException;
 
     private static AccessKeyResult LoadFromFiles(string appDirectory, string workingDirectory, string? environmentKey)
