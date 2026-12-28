@@ -6,6 +6,8 @@ A lightweight Windows tray app that updates your desktop wallpaper with photos f
 
 ## 🚀 Get started
 
+**📥 Install it:** run `FrameShift-v1.2.1-Setup.exe`. It installs for your Windows account without administrator rights, includes .NET, and adds a Start menu shortcut and an uninstaller. See [Build the installer](#-build-the-installer) to create it.
+
 **▶️ Run a release:** extract a ZIP and open `FrameShift.exe`:
 
 - **Standalone — .NET included:** runs without installing .NET.
@@ -77,6 +79,18 @@ Run the installed app from a permanent folder outside `artifacts` so its old bui
 If NuGet is unavailable, add `-Offline` to use already-cached dependencies.
 
 Keep the extracted executable in a permanent folder before enabling **Start with Windows**. Enable it again if you move the app.
+
+## 💿 Build the installer
+
+Install [Inno Setup](https://jrsoftware.org/isdl.php) 6.3 or later (`winget install JRSoftware.InnoSetup`), then run:
+
+```powershell
+.\tools\build-installer.ps1
+```
+
+This creates `artifacts/installer/FrameShift-v1.2.1-Setup.exe`. Copy it elsewhere to keep it, because `publish-release.ps1` clears old folders under `artifacts`. The installer contains only the app, never your API key.
+
+To update, exit Frame Shift and run the newer installer. If **Start with Windows** is already on, the installer offers to keep it on for the installed copy. Uninstalling keeps your settings, saved wallpapers, and API key.
 
 ## ✅ Run checks
 
