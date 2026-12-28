@@ -20,6 +20,11 @@ var tests = new (string Name, Func<Task> Run)[]
     ("API rate limits and server failures provide retry classification", ApiRetryClassification),
     ("Interrupted network reads are retryable and remove partial images", InterruptedNetworkRead),
     ("Stalled downloads time out, retry, and remove partial images", StalledDownload),
+    ("Each monitor gets its own photo at its own size, all applied together", PhotoPerMonitor),
+    ("A failed photo for one monitor leaves every monitor unchanged", MonitorFailureKeepsAll),
+    ("A newly connected monitor is filled without changing the others", NewMonitor),
+    ("Photos for several monitors avoid repeats and match portrait screens", DistinctPhotos),
+    ("Different pictures are the default and the monitor choice is saved", MonitorPreference),
 };
 var failed = 0;
 foreach (var test in tests)
@@ -64,14 +69,14 @@ static async Task FailedTopic()
     var store = new SettingsStore(temp.Path);
     var target = new Target();
     var controller = new WallpaperController(store, new(), target);
-    await controller.RefreshAsync(new FakeSource(), new() { Topic = "mountains" }, 1920, 1080, default);
+    await controller.RefreshAsync(new FakeSource(), new() { Topic = "mountains" }, One(1920, 1080), default);
     var current = controller.Current;
     foreach (var code in new[] { HttpStatusCode.NotFound, HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden,
                  HttpStatusCode.TooManyRequests, HttpStatusCode.ServiceUnavailable })
     {
         using var client = new HttpClient(new Handler(_ => new(code)));
         var source = new UnsplashSource(client, client, () => "key");
-        await Throws<PhotoSourceException>(() => controller.RefreshAsync(source, new() { Topic = "no results" }, 1920, 1080, default));
+        await Throws<PhotoSourceException>(() => controller.RefreshAsync(source, new() { Topic = "no results" }, One(1920, 1080), default));
         Check(controller.Current == current && target.Applied == 1, "Failed request changed wallpaper");
         Check(store.Load().Topic == "mountains" && controller.CurrentSettings.Topic == "mountains", "Failed request saved topic");
     }
@@ -83,18 +88,18 @@ static async Task FailedDownloads()
     var target = new Target();
     var controller = new WallpaperController(new(temp.Path), new(), target);
     var source = new FakeSource { FailDownload = true };
-    await Throws<IOException>(() => controller.RefreshAsync(source, new() { Topic = "new" }, 100, 100, default));
+    await Throws<IOException>(() => controller.RefreshAsync(source, new() { Topic = "new" }, One(100, 100), default));
     Check(!Directory.EnumerateFiles(controller.CacheDirectory).Any(), "Partial image remains");
     source.FailDownload = false;
     target.Fail = true;
-    await Throws<InvalidOperationException>(() => controller.RefreshAsync(source, new() { Topic = "new" }, 100, 100, default));
+    await Throws<InvalidOperationException>(() => controller.RefreshAsync(source, new() { Topic = "new" }, One(100, 100), default));
     Check(!Directory.EnumerateFiles(controller.CacheDirectory).Any(), "Failed wallpaper remains");
     Check(controller.CurrentSettings.Topic == "nature", "Failed image changed topic");
     target.Fail = false;
     using var canceled = new CancellationTokenSource();
     canceled.Cancel();
-    await Throws<OperationCanceledException>(() => controller.RefreshAsync(source, new(), 100, 100, canceled.Token));
-    Check(await controller.RefreshAsync(source, new(), 100, 100, default) is not null, "Gate stuck after failure");
+    await Throws<OperationCanceledException>(() => controller.RefreshAsync(source, new(), One(100, 100), canceled.Token));
+    Check(await controller.RefreshAsync(source, new(), One(100, 100), default) is not null, "Gate stuck after failure");
 }
 
 static async Task CacheRetention()
@@ -102,9 +107,9 @@ static async Task CacheRetention()
     using var temp = new Temp();
     var controller = new WallpaperController(new(temp.Path), new(), new Target());
     for (var i = 0; i < 14; i++)
-        await controller.RefreshAsync(new FakeSource(), new(), 100, 100, default);
+        await controller.RefreshAsync(new FakeSource(), new(), One(100, 100), default);
     Check(Directory.GetFiles(controller.CacheDirectory, "*.jpg").Length == 10, "Cache must contain ten images");
-    Check(File.Exists(controller.Current!.Path), "Current wallpaper was deleted");
+    Check(File.Exists(controller.Current!.Images[0].Path), "Current wallpaper was deleted");
 }
 
 static async Task ConcurrentRefresh()
@@ -113,8 +118,8 @@ static async Task ConcurrentRefresh()
     var target = new Target();
     var source = new FakeSource { Wait = new(TaskCreationOptions.RunContinuationsAsynchronously) };
     var controller = new WallpaperController(new(temp.Path), new(), target);
-    var first = controller.RefreshAsync(source, new(), 100, 100, default);
-    Check(await controller.RefreshAsync(new FakeSource(), new(), 100, 100, default) is null, "Second refresh was allowed");
+    var first = controller.RefreshAsync(source, new(), One(100, 100), default);
+    Check(await controller.RefreshAsync(new FakeSource(), new(), One(100, 100), default) is null, "Second refresh was allowed");
     source.Wait.SetResult(true);
     await first;
     Check(target.Applied == 1, "Multiple wallpapers applied");
@@ -275,7 +280,7 @@ static async Task InterruptedNetworkRead()
     var controller = new WallpaperController(new(temp.Path), new(), new Target());
     try
     {
-        await controller.RefreshAsync(new UnsplashSource(api, images, () => "fake"), new(), 100, 100, default);
+        await controller.RefreshAsync(new UnsplashSource(api, images, () => "fake"), new(), One(100, 100), default);
         throw new Exception("Expected an interrupted network download");
     }
     catch (HttpRequestException ex)
@@ -295,7 +300,7 @@ static async Task StalledDownload()
     var source = new UnsplashSource(api, images, () => "fake", TimeSpan.FromMilliseconds(100));
     try
     {
-        await controller.RefreshAsync(source, new(), 100, 100, default).WaitAsync(TimeSpan.FromSeconds(10));
+        await controller.RefreshAsync(source, new(), One(100, 100), default).WaitAsync(TimeSpan.FromSeconds(10));
         throw new Exception("Expected the stalled download to time out");
     }
     catch (OperationCanceledException ex)
@@ -303,7 +308,92 @@ static async Task StalledDownload()
         Check(RefreshSchedule.RetryDelay(ex, 1) == TimeSpan.FromMinutes(1), "Stalled download did not schedule a network retry");
         Check(!Directory.EnumerateFiles(controller.CacheDirectory).Any(), "Stalled download left a partial file");
     }
-    Check(await controller.RefreshAsync(new FakeSource(), new(), 100, 100, default) is not null, "Stalled download blocked the next refresh");
+    Check(await controller.RefreshAsync(new FakeSource(), new(), One(100, 100), default) is not null, "Stalled download blocked the next refresh");
+}
+
+static async Task PhotoPerMonitor()
+{
+    using var temp = new Temp();
+    var target = new Target();
+    var source = new FakeSource();
+    var controller = new WallpaperController(new(temp.Path), new(), target);
+    Display[] displays = [new("left", 2560, 1440), new("right", 1080, 1920)];
+    await controller.RefreshAsync(source, new(), displays, default);
+    Check(target.Applied == 1 && target.Images.Select(i => i.Display).SequenceEqual(displays), "Monitors were not changed together");
+    Check(target.Images.Select(i => i.Path).Distinct().Count() == 2, "Monitors share an image file");
+    Check(source.Fetches.Select(f => (f.Width, f.Height)).SequenceEqual([(2560, 1440), (1080, 1920)]), "Wrong photo sizes requested");
+    Check(source.Fetches[1].Used.SequenceEqual(["id1"]), "The second photo may repeat the first");
+    for (var i = 0; i < 8; i++) await controller.RefreshAsync(source, new(), displays, default);
+    Check(Directory.GetFiles(controller.CacheDirectory).Length == 10, "Cache must contain ten images");
+    var many = Enumerable.Range(0, 12).Select(i => new Display($"m{i}", 100, 100)).ToArray();
+    await controller.RefreshAsync(source, new(), many, default);
+    Check(controller.Current!.Images.Count == 12 && controller.Current.Images.All(i => File.Exists(i.Path)), "A displayed photo was pruned");
+}
+
+static async Task MonitorFailureKeepsAll()
+{
+    using var temp = new Temp();
+    var target = new Target();
+    var controller = new WallpaperController(new(temp.Path), new(), target);
+    Display[] displays = [new("left", 100, 100), new("right", 100, 100)];
+    await controller.RefreshAsync(new FakeSource(), new(), displays, default);
+    var before = controller.Current;
+    await Throws<PhotoSourceException>(() => controller.RefreshAsync(new FakeSource { FailFetchAt = 2 }, new() { Topic = "new" }, displays, default));
+    target.FailPrepare = true;
+    await Throws<PhotoSourceException>(() => controller.RefreshAsync(new FakeSource(), new() { Topic = "new" }, displays, default));
+    Check(target.Applied == 1 && controller.Current == before && controller.CurrentSettings.Topic == "nature", "A failure changed a monitor");
+    Check(Directory.GetFiles(controller.CacheDirectory).Order().SequenceEqual(before!.Images.Select(i => i.Path).Order()),
+        "Unused photos remain, or displayed photos were deleted");
+}
+
+static async Task NewMonitor()
+{
+    using var temp = new Temp();
+    var target = new Target();
+    var source = new FakeSource();
+    var controller = new WallpaperController(new(temp.Path), new(), target);
+    await controller.RefreshAsync(source, new(), [new("laptop", 100, 100)], default);
+    var laptop = controller.Current!.Images[0];
+    await controller.RefreshAsync(source, new(), [new("external", 200, 100)], default, keepOthers: true);
+    Check(target.Images.Single().Display.Id == "external", "The existing monitor was changed");
+    Check(controller.Current.Images.Count == 2 && controller.Current.Images[0] == laptop, "The existing photo was forgotten");
+    Check(source.Fetches[1].Used.SequenceEqual(["id1"]), "The new monitor may repeat the existing photo");
+    await controller.RefreshAsync(source, new(), [new("laptop", 100, 100)], default);
+    Check(controller.Current.Images.Count == 1, "A full refresh must forget disconnected monitors");
+    await controller.RefreshAsync(source, new(), One(100, 100), default);
+    await controller.RefreshAsync(source, new(), [new("laptop", 100, 100)], default, keepOthers: true);
+    Check(controller.Current.Images.Single().Display.Id == "laptop", "A picture shared by all monitors was kept after being replaced");
+}
+
+static async Task DistinctPhotos()
+{
+    using var temp = new Temp();
+    foreach (var name in new[] { "a.jpg", "b.jpg" }) File.WriteAllText(Path.Combine(temp.Path, name), name);
+    var local = new LocalFolderSource(temp.Path);
+    for (var i = 0; i < 20; i++)
+        Check((await local.FetchAsync("", 100, 100, default, new HashSet<string> { "a.jpg" })).Id == "b.jpg", "Local photo repeated");
+    Check((await local.FetchAsync("", 100, 100, default, new HashSet<string> { "a.jpg", "b.jpg" })).Id.Length > 0,
+        "Too few photos should repeat instead of failing");
+    var requests = new List<string>();
+    using var client = new HttpClient(new Handler(request => { requests.Add(request.RequestUri!.Query); return Json(PhotoJson()); }));
+    var source = new UnsplashSource(client, client, () => "key");
+    await source.FetchAsync("", 1080, 1920, default, new HashSet<string> { "other" });
+    Check(requests.Count == 1 && requests[0].Contains("orientation=portrait"), "Portrait screens need portrait photos");
+    await source.FetchAsync("", 1920, 1080, default, new HashSet<string> { "abc" });
+    Check(requests.Count == 3 && requests[1].Contains("orientation=landscape"), "A repeated photo should be requested only once more");
+}
+
+static Task MonitorPreference()
+{
+    using var temp = new Temp();
+    var store = new SettingsStore(temp.Path);
+    File.WriteAllText(store.FilePath, "{\"Topic\":\"sea\"}");
+    Check(!store.Load().SamePictureOnAllMonitors, "Existing settings must default to different pictures");
+    var target = new Target();
+    var controller = new WallpaperController(store, store.Load(), target);
+    controller.SetSamePictureOnAllMonitors(true);
+    Check(store.Load() is { SamePictureOnAllMonitors: true, Topic: "sea" } && target.Applied == 0, "Monitor choice was not saved");
+    return Task.CompletedTask;
 }
 
 static Task SavedKeyPersistence()
@@ -354,6 +444,7 @@ static Task SavedKeyFailures()
     return Task.CompletedTask;
 }
 
+static Display[] One(int width, int height) => [new(null, width, height)];
 static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
 static async Task Throws<T>(Func<Task> work) where T : Exception
 {
@@ -374,21 +465,34 @@ sealed class Target : IWallpaperTarget
 {
     public int Applied { get; private set; }
     public bool Fail { get; set; }
-    public void Apply(string path, int width, int height)
+    public bool FailPrepare { get; set; }
+    public IReadOnlyList<WallpaperImage> Images { get; private set; } = [];
+    public void Prepare(string path, int width, int height)
+    {
+        if (!File.Exists(path)) throw new Exception("Missing image");
+        if (FailPrepare) throw new PhotoSourceException("Fake undecodable image");
+    }
+    public string? Apply(IReadOnlyList<WallpaperImage> images)
     {
         if (Fail) throw new InvalidOperationException("Fake Windows failure");
-        if (!File.Exists(path)) throw new Exception("Missing image");
+        if (images.Any(image => !File.Exists(image.Path))) throw new Exception("Missing image");
         Applied++;
+        Images = images;
+        return null;
     }
 }
 sealed class FakeSource : IPhotoSource
 {
     public bool FailDownload { get; set; }
     public TaskCompletionSource<bool>? Wait { get; set; }
-    public async Task<Photo> FetchAsync(string topic, int width, int height, CancellationToken token)
+    public int? FailFetchAt { get; set; }
+    public List<(int Width, int Height, string[] Used)> Fetches { get; } = [];
+    public async Task<Photo> FetchAsync(string topic, int width, int height, CancellationToken token, IReadOnlySet<string>? used = null)
     {
         if (Wait is not null) await Wait.Task.WaitAsync(token);
-        return new("id", "fake", "Photographer", null, null, null);
+        Fetches.Add((width, height, used?.Order().ToArray() ?? []));
+        if (Fetches.Count == FailFetchAt) throw new PhotoSourceException("Fake rate limit", true);
+        return new($"id{Fetches.Count}", "fake", "Photographer", null, null, null);
     }
     public async Task DownloadAsync(Photo photo, string destination, CancellationToken token)
     {

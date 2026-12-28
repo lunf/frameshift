@@ -5,7 +5,7 @@ Status: **V1 implemented** — see `README.md` for build, verification, and laun
 ### Implementation decisions
 
 - Product name: **Frame Shift v1.2.1**. C# / .NET 10 / WinForms, tray-only UI.
-- Free-text topic, configurable refresh (hourly default), optional Start with Windows, primary-screen sizing; multi-monitor and favorites remain v2.
+- Free-text topic, configurable refresh (hourly default), optional Start with Windows, a separate picture sized for each monitor (or one shared picture); favorites remain v2.
 - Unsplash adapter retained for separately authorized use. Current Unsplash guidelines exclude wallpaper apps, so this is not ready for public distribution with that source.
 - Added a local-folder source so the product can operate without online credentials. Local topics match filenames; an empty topic selects from the entire folder.
 - Access key is saved per user in Windows Credential Manager. Existing environment or `.env.local` keys are imported automatically; Configure API saves replacements for future logins. Keys are never written to source code or settings.json.
@@ -45,7 +45,7 @@ A small Windows tray app that fetches photos from Unsplash and sets them as the 
 - [ ] Dropdown of Unsplash's official topics instead of free text
 - [x] Custom tray icon (green ring, also embedded in the executable)
 - [x] Animated loading ring and quiet offline recovery with retry backoff
-- [ ] Multi-monitor support (different image per screen via `IDesktopWallpaper`)
+- [x] Multi-monitor support (different image per screen via `IDesktopWallpaper`, or the same image on all; real multi-monitor acceptance pending)
 - [ ] Pause/resume
 - [ ] Save/favorite the current wallpaper
 - [x] Move the access key out of source code
@@ -59,7 +59,7 @@ A small Windows tray app that fetches photos from Unsplash and sets them as the 
 | UI | WinForms (tray icon + one small dialog) |
 | HTTP | `HttpClient` |
 | JSON | `System.Text.Json` |
-| Wallpaper API | `SystemParametersInfo` (user32.dll) |
+| Wallpaper API | `IDesktopWallpaper` (shell COM interface), falling back to `SystemParametersInfo` (user32.dll) |
 
 **Alternatives considered:** Tauri (web UI reuse, needs Rust), Electron (too heavy for a background app), Python (good for a prototype, weaker packaging).
 
@@ -141,7 +141,7 @@ UnsplashWallpaper/
 | No internet or API error | Catch exceptions, show a balloon tip, keep the current wallpaper |
 | Rate limit hit | Keep the interval 15 minutes or longer; show an error on HTTP 403 |
 | Topic has no results | Revert to the previous topic and notify |
-| Multi-monitor shows the same image on all screens | Accept in v1; `IDesktopWallpaper` in v2 |
+| Multi-monitor uses more Unsplash requests | Offer the same image on all screens; retry later when rate limited |
 | Disk fills with images | Keep only the newest 10 |
 
 ## 11. Open questions (to decide before building)

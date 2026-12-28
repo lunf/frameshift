@@ -54,30 +54,45 @@ internal static class Program
                 graphics.FillRectangle(Brushes.Blue, 0, 75, 100, 50);
                 source.Save(path, ImageFormat.Png);
             }
-            var applied = false;
-            new Wallpaper(imagePath =>
+            new Wallpaper().Prepare(path, 160, 90);
+            using (var image = new Bitmap(path))
             {
-                using var image = new Bitmap(imagePath);
                 if (image.Width != 160 || image.Height != 90 || image.RawFormat.Guid != ImageFormat.Jpeg.Guid)
                     throw new Exception("Image dimensions or encoding are incorrect.");
                 if (image.GetPixel(80, 45).B < 200) throw new Exception("Image was not center-cropped.");
-                applied = true;
-            }).Apply(path, 160, 90);
-            if (!applied || Directory.GetFiles(root).Length != 1) throw new Exception("Image preparation did not clean up.");
-            Console.WriteLine("PASS native image decoding, JPEG conversion, primary-display sizing, and center crop");
+            }
+            if (Directory.GetFiles(root).Length != 1) throw new Exception("Image preparation did not clean up.");
+            Console.WriteLine("PASS native image decoding, JPEG conversion, display sizing, and center crop");
 
             CheckPhotoOrientation(root);
 
             File.WriteAllText(path, "invalid image");
-            applied = false;
-            try { new Wallpaper(_ => applied = true).Apply(path, 160, 90); }
-            catch (PhotoSourceException) { }
-            if (applied) throw new Exception("Invalid image reached Windows wallpaper API.");
-            Console.WriteLine("PASS invalid images never reach the Windows wallpaper API");
+            var rejected = false;
+            try { new Wallpaper().Prepare(path, 160, 90); }
+            catch (PhotoSourceException) { rejected = true; }
+            if (!rejected) throw new Exception("Invalid image was accepted.");
+            Console.WriteLine("PASS invalid images are rejected before the wallpaper changes");
+
+            CheckMonitors();
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
         finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private static void CheckMonitors()
+    {
+        // Only reads the monitor list; setting a wallpaper here would change the real desktop.
+        var displays = MonitorWallpaper.GetDisplays();
+        if (displays.Count == 0)
+        {
+            Console.WriteLine("SKIP monitor list: Windows did not report any monitors in this session");
+            return;
+        }
+        var expected = Screen.AllScreens.Select(s => (s.Bounds.Width, s.Bounds.Height)).Order();
+        if (!displays.Select(d => (d.Width, d.Height)).Order().SequenceEqual(expected) || displays.Any(d => string.IsNullOrEmpty(d.Id)))
+            throw new Exception("The monitor list does not match the connected screens.");
+        Console.WriteLine($"PASS Windows lists {displays.Count} monitor(s) with the same sizes as the connected screens");
     }
 
     private static void CheckPhotoOrientation(string root)
@@ -110,9 +125,9 @@ internal static class Program
             using (var check = Image.FromFile(path))
                 if (!check.PropertyIdList.Contains(0x0112)) throw new Exception("The test photo has no orientation tag.");
             var (width, height) = orientation >= 5 ? (80, 160) : (160, 80);
-            new Wallpaper(imagePath =>
+            new Wallpaper().Prepare(path, width, height);
+            using (var image = new Bitmap(path))
             {
-                using var image = new Bitmap(imagePath);
                 var samples = new[] { image.GetPixel(width / 4, height / 4), image.GetPixel(width * 3 / 4, height / 4),
                     image.GetPixel(width * 3 / 4, height * 3 / 4), image.GetPixel(width / 4, height * 3 / 4) };
                 for (var i = 0; i < samples.Length; i++)
@@ -121,7 +136,7 @@ internal static class Program
                     if (Math.Abs(samples[i].R - want.R) > 40 || Math.Abs(samples[i].G - want.G) > 40 || Math.Abs(samples[i].B - want.B) > 40)
                         throw new Exception($"EXIF orientation {orientation} was not applied correctly.");
                 }
-            }).Apply(path, width, height);
+            }
             File.Delete(path);
         }
         Console.WriteLine("PASS all eight EXIF orientations display upright");

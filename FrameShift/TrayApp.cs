@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using FrameShift.Core;
+using Microsoft.Win32;
 
 namespace FrameShift;
 
@@ -13,6 +14,8 @@ internal sealed class TrayApp : ApplicationContext
     private readonly ContextMenuStrip menu = new();
     private readonly System.Windows.Forms.Timer timer = new();
     private readonly System.Windows.Forms.Timer startup = new() { Interval = 200 };
+    // Windows reports several display changes while a monitor is being connected, so wait for them to settle.
+    private readonly System.Windows.Forms.Timer monitorChange = new() { Interval = 3000 };
     private readonly System.Windows.Forms.Timer animation = new() { Interval = 100 };
     private readonly CancellationTokenSource shutdown = new();
     private readonly HttpClient api = new() { Timeout = TimeSpan.FromSeconds(30) };
@@ -25,6 +28,9 @@ internal sealed class TrayApp : ApplicationContext
     private readonly ToolStripMenuItem sourceMenu = new("Photo source");
     private readonly ToolStripMenuItem settingsMenu = new("Settings");
     private readonly ToolStripMenuItem intervalMenu = new("Refresh interval");
+    private readonly ToolStripMenuItem monitorsMenu = new("Multiple monitors");
+    private readonly ToolStripMenuItem differentPictures = new("Different picture on each");
+    private readonly ToolStripMenuItem samePicture = new("Same picture on all");
     private readonly ToolStripMenuItem startWithWindows = new("Start with Windows");
     private readonly Dictionary<int, ToolStripMenuItem> intervals = new();
     private readonly ToolStripMenuItem unsplash = new("Unsplash (authorized API use)");
@@ -32,6 +38,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly ToolStripMenuItem credit = new("Photographer credit") { Enabled = false };
     private readonly ToolStripMenuItem photoLink = new("View photo on Unsplash") { Enabled = false };
     private readonly ToolStripMenuItem setup = new("Configure API…");
+    private readonly List<ToolStripMenuItem> monitorCredits = [];
     private string? accessKey;
     private bool busy;
     private bool dialogOpen;
@@ -66,6 +73,8 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(sourceMenu);
         settingsMenu.DropDownItems.Add(setup);
         settingsMenu.DropDownItems.Add(intervalMenu);
+        monitorsMenu.DropDownItems.AddRange([differentPictures, samePicture]);
+        settingsMenu.DropDownItems.Add(monitorsMenu);
         settingsMenu.DropDownItems.Add(new ToolStripSeparator());
         settingsMenu.DropDownItems.Add(startWithWindows);
         foreach (var minutes in Settings.AllowedIntervals)
@@ -90,9 +99,11 @@ internal sealed class TrayApp : ApplicationContext
         local.Click += async (_, _) => await ChooseFolderAsync();
         unsplash.Click += async (_, _) => await StartRefreshAsync(controller.CurrentSettings with { Source = "Unsplash" });
         setup.Click += (_, _) => ConfigureApi();
+        differentPictures.Click += async (_, _) => await ChangeMonitorModeAsync(same: false);
+        samePicture.Click += async (_, _) => await ChangeMonitorModeAsync(same: true);
         startWithWindows.Click += (_, _) => ToggleAutostart();
-        credit.Click += (_, _) => Open(controller.Current?.Photo.ProfileUrl);
-        photoLink.Click += (_, _) => Open(controller.Current?.Photo.PhotoUrl);
+        credit.Click += (_, _) => Open(controller.Current?.Images[0].Photo.ProfileUrl);
+        photoLink.Click += (_, _) => Open(controller.Current?.Images[0].Photo.PhotoUrl);
         menu.Opening += (_, _) => UpdateMenu();
         animation.Tick += (_, _) => tray.Icon = loading.Frames[++animationFrame % loading.Frames.Length];
         timer.Tick += async (_, _) =>
@@ -102,6 +113,13 @@ internal sealed class TrayApp : ApplicationContext
                 await StartRefreshAsync(controller.CurrentSettings, userInitiated: false);
             else ArmTimer();
         };
+        monitorChange.Tick += async (_, _) =>
+        {
+            if (busy || dialogOpen) return; // Keep ticking until the app is free.
+            monitorChange.Stop();
+            await FillNewMonitorsAsync();
+        };
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         startup.Tick += async (_, _) =>
         {
             startup.Stop();
@@ -113,14 +131,36 @@ internal sealed class TrayApp : ApplicationContext
         startup.Start();
     }
 
-    private Task StartRefreshAsync(Settings candidate, bool userInitiated = true)
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        if (exiting) return;
+        monitorChange.Stop();
+        monitorChange.Start();
+    }
+
+    private async Task FillNewMonitorsAsync()
+    {
+        if (exiting || controller.CurrentSettings.SamePictureOnAllMonitors || controller.Current is not { } current) return;
+        var added = MonitorWallpaper.GetDisplays()
+            .Where(display => current.Images.All(image => image.Display.Id != display.Id)).ToList();
+        if (added.Count > 0) await StartRefreshAsync(controller.CurrentSettings, userInitiated: false, added);
+    }
+
+    private static IReadOnlyList<Display> DisplaysFor(Settings settings)
+    {
+        if (!settings.SamePictureOnAllMonitors && MonitorWallpaper.GetDisplays() is { Count: > 0 } displays) return displays;
+        var bounds = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
+        return [new(null, bounds.Width, bounds.Height)];
+    }
+
+    private Task StartRefreshAsync(Settings candidate, bool userInitiated = true, IReadOnlyList<Display>? added = null)
     {
         if (busy || exiting || dialogOpen) return Task.CompletedTask;
-        activeRefresh = RefreshAsync(candidate, userInitiated);
+        activeRefresh = RefreshAsync(candidate, userInitiated, added);
         return activeRefresh;
     }
 
-    private async Task RefreshAsync(Settings candidate, bool userInitiated)
+    private async Task RefreshAsync(Settings candidate, bool userInitiated, IReadOnlyList<Display>? added)
     {
         busy = true;
         timer.Stop();
@@ -133,14 +173,13 @@ internal sealed class TrayApp : ApplicationContext
             IPhotoSource source = candidate.Source == "Local"
                 ? new LocalFolderSource(candidate.LocalFolder ?? "")
                 : new UnsplashSource(api, images, () => accessKey);
-            var bounds = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
-            var result = await controller.RefreshAsync(source, candidate, bounds.Width, bounds.Height, shutdown.Token);
+            var result = await controller.RefreshAsync(source, candidate, added ?? DisplaysFor(candidate), shutdown.Token,
+                keepOthers: added is not null);
             if (result is not null && !exiting)
             {
-                schedule.RecordSuccess(DateTimeOffset.UtcNow);
-                credit.Text = Truncate("Photo by " + result.Photo.Photographer, 85);
-                credit.Enabled = result.Photo.ProfileUrl is not null;
-                photoLink.Enabled = result.Photo.PhotoUrl is not null;
+                // Filling a newly connected monitor must not postpone the next change of the others.
+                if (added is null) schedule.RecordSuccess(DateTimeOffset.UtcNow);
+                UpdateCredits(result.Images);
                 if (result.Warning is not null) Notify(result.Warning, ToolTipIcon.Warning);
                 else if (outageNotified) Notify("Connection restored. Your wallpaper has been updated.", ToolTipIcon.Info);
                 outageNotified = false;
@@ -177,6 +216,30 @@ internal sealed class TrayApp : ApplicationContext
                 UpdateMenu();
                 ArmTimer();
             }
+        }
+    }
+
+    private void UpdateCredits(IReadOnlyList<WallpaperImage> images)
+    {
+        foreach (var item in monitorCredits) item.Dispose(); // Also removes it from the menu.
+        monitorCredits.Clear();
+        var several = images.Count > 1;
+        credit.Visible = photoLink.Visible = !several;
+        var photo = images[0].Photo;
+        credit.Text = Truncate("Photo by " + photo.Photographer, 85);
+        credit.Enabled = photo.ProfileUrl is not null;
+        photoLink.Enabled = photo.PhotoUrl is not null;
+        if (!several) return;
+        var position = sourceMenu.DropDownItems.IndexOf(credit);
+        for (var i = 0; i < images.Count; i++)
+        {
+            var shown = images[i].Photo;
+            var item = new ToolStripMenuItem(Truncate($"Monitor {i + 1}: photo by {shown.Photographer}", 85))
+            { Enabled = shown.ProfileUrl is not null };
+            item.DropDownItems.Add("Photographer on Unsplash", null, (_, _) => Open(shown.ProfileUrl));
+            item.DropDownItems.Add("View photo on Unsplash", null, (_, _) => Open(shown.PhotoUrl));
+            sourceMenu.DropDownItems.Insert(position + i, item);
+            monitorCredits.Add(item);
         }
     }
 
@@ -279,6 +342,20 @@ internal sealed class TrayApp : ApplicationContext
         { Notify("The refresh interval could not be saved. Your previous interval has been kept.", ToolTipIcon.Warning); }
     }
 
+    private async Task ChangeMonitorModeAsync(bool same)
+    {
+        if (controller.CurrentSettings.SamePictureOnAllMonitors == same) return;
+        try { controller.SetSamePictureOnAllMonitors(same); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Notify("The monitor setting could not be saved. Your previous choice has been kept.", ToolTipIcon.Warning);
+            return;
+        }
+        UpdateMenu();
+        // With one monitor both choices look the same, so keep the current picture.
+        if (Screen.AllScreens.Length > 1) await StartRefreshAsync(controller.CurrentSettings);
+    }
+
     private void ToggleAutostart()
     {
         try
@@ -315,6 +392,8 @@ internal sealed class TrayApp : ApplicationContext
         status.Text = busy ? "Changing wallpaper…" : $"{(settings.Source == "Local" ? "Local folder" : "Unsplash")} · {Truncate(string.IsNullOrEmpty(settings.Topic) ? "All topics" : settings.Topic, 35)} · {timing}";
         next.Enabled = topic.Enabled = sourceMenu.Enabled = settingsMenu.Enabled = !busy && !dialogOpen;
         foreach (var (minutes, item) in intervals) item.Checked = minutes == settings.IntervalMinutes;
+        differentPictures.Checked = !settings.SamePictureOnAllMonitors;
+        samePicture.Checked = settings.SamePictureOnAllMonitors;
         unsplash.Checked = settings.Source == "Unsplash";
         local.Checked = settings.Source == "Local";
         tray.Text = Truncate("Frame Shift · " + (busy ? "Changing wallpaper…" : schedule.RetryPending ? timing :
@@ -337,6 +416,7 @@ internal sealed class TrayApp : ApplicationContext
         exiting = true;
         timer.Stop();
         startup.Stop();
+        monitorChange.Stop();
         animation.Stop();
         menu.Enabled = false;
         await shutdown.CancelAsync();
@@ -349,6 +429,8 @@ internal sealed class TrayApp : ApplicationContext
     {
         if (disposing)
         {
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            monitorChange.Dispose();
             tray.Dispose(); animation.Dispose(); loading.Dispose(); trayIcon.Dispose();
             menu.Dispose(); timer.Dispose(); startup.Dispose(); shutdown.Dispose(); api.Dispose(); images.Dispose();
         }

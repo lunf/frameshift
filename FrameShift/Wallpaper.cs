@@ -6,9 +6,9 @@ using FrameShift.Core;
 
 namespace FrameShift;
 
-internal sealed class Wallpaper(Action<string>? applyWallpaper = null) : IWallpaperTarget
+internal sealed class Wallpaper : IWallpaperTarget
 {
-    public void Apply(string imagePath, int width, int height)
+    public void Prepare(string imagePath, int width, int height)
     {
         var prepared = imagePath + ".prepared";
         try
@@ -27,11 +27,22 @@ internal sealed class Wallpaper(Action<string>? applyWallpaper = null) : IWallpa
                 bitmap.Save(prepared, ImageFormat.Jpeg);
             }
             File.Move(prepared, imagePath, overwrite: true);
-            if (applyWallpaper is not null) applyWallpaper(imagePath);
-            else if (!SystemParametersInfo(0x0014, 0, imagePath, 0x01 | 0x02))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows could not set the desktop wallpaper.");
         }
         finally { if (File.Exists(prepared)) File.Delete(prepared); }
+    }
+
+    public string? Apply(IReadOnlyList<WallpaperImage> images)
+    {
+        if (images is [{ Display.Id: null } shared])
+        {
+            if (!MonitorWallpaper.TrySetAll(shared.Path) && !SystemParametersInfo(0x0014, 0, shared.Path, 0x01 | 0x02))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows could not set the desktop wallpaper.");
+            return null;
+        }
+        var failures = MonitorWallpaper.Set(images);
+        if (failures.Count == images.Count)
+            throw new Win32Exception(failures[0], "Windows could not set the desktop wallpaper.");
+        return failures.Count == 0 ? null : "The wallpaper could not be changed on every monitor. Choose Next wallpaper to try again.";
     }
 
     private static Image ReadImage(string path)

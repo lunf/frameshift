@@ -8,6 +8,7 @@ public sealed record Settings
     public string Source { get; init; } = "Unsplash";
     public string? LocalFolder { get; init; }
     public int IntervalMinutes { get; init; } = 60;
+    public bool SamePictureOnAllMonitors { get; init; }
     public static IReadOnlyList<int> AllowedIntervals { get; } = Array.AsReadOnly(new[] { 0, 15, 30, 60, 180, 360, 1440 });
     public static int NormalizeInterval(int value) => AllowedIntervals.Contains(value) ? value : 60;
 }

@@ -49,6 +49,16 @@ Use `.env.local.example` as a template if needed. Keep `.env.local` private; it 
 
 Choose **Photo source → Unsplash** to use it. Unsplash's [API guidelines](https://help.unsplash.com/en/articles/2511245-unsplash-api-guidelines) exclude wallpaper apps; this integration requires separate authorization.
 
+## 🖥️ Multiple monitors
+
+Each monitor gets its own picture, sized to fit it. Portrait monitors get portrait photos from Unsplash. All monitors change together, and a monitor you connect later gets its own picture within a few seconds.
+
+To use one picture everywhere, choose **Settings → Multiple monitors → Same picture on all**.
+
+Each picture uses two Unsplash API requests, so three monitors use six per change. Demo keys allow 50 requests per hour. Local folders have no limit.
+
+**Photo source** lists the photo credit for each monitor, numbered from left to right.
+
 ## 🖱️ Tray controls
 
 | Action | What it does |
@@ -59,6 +69,7 @@ Choose **Photo source → Unsplash** to use it. Unsplash's [API guidelines](http
 | 🖼️ Photo source | Choose a source; open photo and photographer links |
 | 🔑 Settings → Configure API… | Save your API key for future launches |
 | ⏱️ Settings → Refresh interval | Choose manual, 15/30 minutes, 1/3/6 hours, or daily |
+| 🖥️ Settings → Multiple monitors | Different picture on each (default), or the same picture on all |
 | 🪟 Settings → Start with Windows | Enable or disable launch at login |
 | ⏻ Exit | Close the app |
 
@@ -66,7 +77,7 @@ Choose **Photo source → Unsplash** to use it. Unsplash's [API guidelines](http
 - 🟢 The ring animates while loading.
 - 📶 Temporary network failures retry automatically. Failed requests keep your current wallpaper.
 
-💾 Settings and the last **10 wallpapers** are stored in `%LOCALAPPDATA%\FrameShift`. All monitors currently share the same wallpaper.
+💾 Settings and the last **10 wallpapers** are stored in `%LOCALAPPDATA%\FrameShift`.
 
 ## 📦 Build a release
 
