@@ -2,6 +2,8 @@
 
 # Frame Shift v1.2.1
 
+[![Tests](https://github.com/lunf/frameshift/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/lunf/frameshift/actions/workflows/tests.yml)
+
 A lightweight Windows tray app that updates your desktop wallpaper with photos from the Unsplash API.
 
 ## 🚀 Get started
@@ -99,4 +101,10 @@ dotnet run --project FrameShift.Tests/FrameShift.Tests.csproj -c Release
 dotnet run --project FrameShift.Windows.Tests/FrameShift.Windows.Tests.csproj -c Release
 ```
 
+GitHub runs the build and both sets of checks on Windows for every push and pull request.
+
 Checks use fake network responses and do not change your wallpaper or startup registration. The Windows credential check creates and removes a temporary dummy credential without touching your real API key. See [PRODUCT_PLAN.md](PRODUCT_PLAN.md) for the product plan.
+
+## 📄 License
+
+Frame Shift is available under the [MIT License](LICENSE). Photos keep their own licenses.

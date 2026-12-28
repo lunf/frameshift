@@ -1,0 +1,26 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build FrameShift.sln -c Release
+      - name: Core tests
+        run: dotnet run --project FrameShift.Tests/FrameShift.Tests.csproj -c Release --no-build
+      - name: Windows tests
+        if: ${{ !cancelled() }}
+        run: dotnet run --project FrameShift.Windows.Tests/FrameShift.Windows.Tests.csproj -c Release --no-build
