@@ -9,7 +9,8 @@ public sealed record Photo(string Id, string ImageUrl, string Photographer, stri
 
 public interface IPhotoSource
 {
-    Task<Photo> FetchAsync(string topic, int width, int height, CancellationToken token);
+    /// <summary>Picks a photo, avoiding the IDs in <paramref name="used"/> when others are available.</summary>
+    Task<Photo> FetchAsync(string topic, int width, int height, CancellationToken token, IReadOnlySet<string>? used = null);
     Task DownloadAsync(Photo photo, string destination, CancellationToken token);
 }
 
@@ -24,12 +25,20 @@ public sealed class UnsplashSource(HttpClient api, HttpClient images, Func<strin
 {
     private readonly TimeSpan stallLimit = stallTimeout ?? TimeSpan.FromSeconds(30);
 
-    public async Task<Photo> FetchAsync(string topic, int width, int height, CancellationToken token)
+    public async Task<Photo> FetchAsync(string topic, int width, int height, CancellationToken token,
+        IReadOnlySet<string>? used = null)
+    {
+        var photo = await FetchRandomAsync(topic, width, height, token);
+        // Repeats are rare, and every request counts toward the hourly limit, so try only once more.
+        return used?.Contains(photo.Id) == true ? await FetchRandomAsync(topic, width, height, token) : photo;
+    }
+
+    private async Task<Photo> FetchRandomAsync(string topic, int width, int height, CancellationToken token)
     {
         var key = accessKey()?.Trim();
         if (string.IsNullOrEmpty(key))
             throw new PhotoSourceException("Add UNSPLASH_ACCESS_KEY to .env.local and restart, enter a key using API setup, or choose a local photo folder.");
-        var url = "https://api.unsplash.com/photos/random?orientation=landscape";
+        var url = "https://api.unsplash.com/photos/random?orientation=" + (height > width ? "portrait" : "landscape");
         if (!string.IsNullOrWhiteSpace(topic)) url += "&query=" + Uri.EscapeDataString(topic.Trim());
         using var response = await SendApiAsync(url, key, token);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
@@ -116,7 +125,8 @@ public sealed class UnsplashSource(HttpClient api, HttpClient images, Func<strin
 
 public sealed class LocalFolderSource(string folder) : IPhotoSource
 {
-    public Task<Photo> FetchAsync(string topic, int width, int height, CancellationToken token)
+    public Task<Photo> FetchAsync(string topic, int width, int height, CancellationToken token,
+        IReadOnlySet<string>? used = null)
     {
         token.ThrowIfCancellationRequested();
         if (!Directory.Exists(folder)) throw new PhotoSourceException("The local photo folder no longer exists. Choose another folder.");
@@ -125,6 +135,8 @@ public sealed class LocalFolderSource(string folder) : IPhotoSource
             .Where(p => string.IsNullOrWhiteSpace(topic) || Path.GetFileNameWithoutExtension(p).Contains(topic, StringComparison.OrdinalIgnoreCase))
             .ToArray();
         if (files.Length == 0) throw new PhotoSourceException("No images matched that topic in the folder. Try an empty topic for all images. Your previous settings have been kept.");
+        var unused = files.Where(p => used?.Contains(Path.GetFileName(p)) != true).ToArray();
+        if (unused.Length > 0) files = unused;
         var path = files[Random.Shared.Next(files.Length)];
         return Task.FromResult(new Photo(Path.GetFileName(path), path, "Local photo", null, null, null));
     }
