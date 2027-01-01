@@ -105,7 +105,7 @@ Install [Inno Setup](https://jrsoftware.org/isdl.php) 6.3 or later (`winget inst
 .\tools\build-installer.ps1
 ```
 
-This creates `artifacts/installer/FrameShift-v1.4.0-Setup.exe`. Copy it elsewhere to keep it, because `publish-release.ps1` clears old folders under `artifacts`. The installer contains only the app, never your API key.
+This creates `artifacts/installer/FrameShift-v1.4.0-Setup.exe`. After a successful build, installers for other versions are removed from that folder. Copy an installer elsewhere to keep it, because `publish-release.ps1` also clears old folders under `artifacts`. The installer contains only the app, never your API key.
 
 To update, exit Frame Shift and run the newer installer. If **Start with Windows** is already on, the installer offers to keep it on for the installed copy. Uninstalling keeps your settings, saved wallpapers, and API key.
 
