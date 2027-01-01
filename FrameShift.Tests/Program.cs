@@ -25,6 +25,9 @@ var tests = new (string Name, Func<Task> Run)[]
     ("A newly connected monitor is filled without changing the others", NewMonitor),
     ("Photos for several monitors avoid repeats and match portrait screens", DistinctPhotos),
     ("Different pictures are the default and the monitor choice is saved", MonitorPreference),
+    ("Comma-separated topics are split, trimmed, and deduplicated", TopicSplitting),
+    ("Each change picks one of several topics at random", RandomTopics),
+    ("Topics without photos are skipped, but other failures are not", UnmatchedTopics),
 };
 var failed = 0;
 foreach (var test in tests)
@@ -396,6 +399,59 @@ static Task MonitorPreference()
     return Task.CompletedTask;
 }
 
+static Task TopicSplitting()
+{
+    Check(Settings.SplitTopics(" sea, city lights ,,Sea,").SequenceEqual(["sea", "city lights"]), "Topics were not split cleanly");
+    Check(Settings.SplitTopics("mountains").SequenceEqual(["mountains"]), "A single topic changed");
+    Check(Settings.SplitTopics("").Count == 0 && Settings.SplitTopics(" , ").Count == 0, "Blank topics must mean any subject");
+    return Task.CompletedTask;
+}
+
+static async Task RandomTopics()
+{
+    using var temp = new Temp();
+    var store = new SettingsStore(temp.Path);
+    var controller = new WallpaperController(store, new(), new Target());
+    var source = new FakeSource();
+    var several = new Settings { Topic = "sea, city, forest" };
+    for (var i = 0; i < 60; i++) await controller.RefreshAsync(source, several, One(100, 100), default);
+    Check(source.Topics.Count == 60 && source.Topics.Distinct().Order().SequenceEqual(["city", "forest", "sea"]),
+        "Each change must request exactly one topic, and every topic must get a turn");
+    Check(source.Topics.Zip(source.Topics.Skip(1)).Any(pair => pair.First == pair.Second),
+        "Topics follow a fixed rotation instead of being random");
+    Check(store.Load().Topic == several.Topic, "The saved topics were replaced by the picked one");
+    source.Topics.Clear();
+    Display[] displays = [new("a", 100, 100), new("b", 100, 100), new("c", 100, 100)];
+    await controller.RefreshAsync(source, several, displays, default);
+    Check(source.Topics.Distinct().Count() == 3, "Monitors should get different topics when there are enough");
+    source.Topics.Clear();
+    await controller.RefreshAsync(source, new() { Topic = "" }, One(100, 100), default);
+    Check(source.Topics.SequenceEqual([""]), "An empty topic must still mean any subject");
+}
+
+static async Task UnmatchedTopics()
+{
+    using var temp = new Temp();
+    var folder = Path.Combine(temp.Path, "photos");
+    Directory.CreateDirectory(folder);
+    File.WriteAllText(Path.Combine(folder, "sea.jpg"), "sea");
+    var target = new Target();
+    var controller = new WallpaperController(new(temp.Path), new(), target);
+    for (var i = 0; i < 20; i++)
+        await controller.RefreshAsync(new LocalFolderSource(folder), new() { Topic = "missing, sea" }, One(100, 100), default);
+    Check(target.Applied == 20, "A topic without photos was not skipped");
+    await Throws<PhotoSourceException>(() => controller.RefreshAsync(new LocalFolderSource(folder), new() { Topic = "missing, absent" }, One(100, 100), default));
+    Check(controller.CurrentSettings.Topic == "missing, sea", "Topics without any photos were saved");
+    foreach (var (code, expected) in new[] { (HttpStatusCode.NotFound, 2), (HttpStatusCode.TooManyRequests, 1) })
+    {
+        var requests = 0;
+        using var client = new HttpClient(new Handler(_ => { requests++; return new(code); }));
+        await Throws<PhotoSourceException>(() => controller.RefreshAsync(new UnsplashSource(client, client, () => "key"),
+            new() { Topic = "one, two" }, One(100, 100), default));
+        Check(requests == expected, $"HTTP {(int)code} used {requests} requests");
+    }
+}
+
 static Task SavedKeyPersistence()
 {
     using var temp = new Temp();
@@ -487,9 +543,11 @@ sealed class FakeSource : IPhotoSource
     public TaskCompletionSource<bool>? Wait { get; set; }
     public int? FailFetchAt { get; set; }
     public List<(int Width, int Height, string[] Used)> Fetches { get; } = [];
+    public List<string> Topics { get; } = [];
     public async Task<Photo> FetchAsync(string topic, int width, int height, CancellationToken token, IReadOnlySet<string>? used = null)
     {
         if (Wait is not null) await Wait.Task.WaitAsync(token);
+        Topics.Add(topic);
         Fetches.Add((width, height, used?.Order().ToArray() ?? []));
         if (Fetches.Count == FailFetchAt) throw new PhotoSourceException("Fake rate limit", true);
         return new($"id{Fetches.Count}", "fake", "Photographer", null, null, null);

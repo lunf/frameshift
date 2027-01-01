@@ -54,10 +54,11 @@ public sealed class WallpaperController(SettingsStore store, Settings initial, I
                 ? Current.Images.Where(image => image.Display.Id is not null && displays.All(display => display.Id != image.Display.Id)).ToList()
                 : [];
             var images = new List<WallpaperImage>();
+            var topics = new Queue<string>(Settings.SplitTopics(candidate.Topic).DefaultIfEmpty("").Shuffle());
             foreach (var display in displays)
             {
                 var used = kept.Concat(images).Select(image => image.Photo.Id).ToHashSet();
-                var photo = await source.FetchAsync(candidate.Topic, display.Width, display.Height, token, used);
+                var photo = await FetchNextTopicAsync(source, topics, display, token, used);
                 Directory.CreateDirectory(CacheDirectory);
                 var name = $"{DateTime.UtcNow:yyyyMMdd_HHmmss_fffffff}_{Guid.NewGuid():N}";
                 var staged = Path.Combine(CacheDirectory, name + ".partial");
@@ -87,6 +88,20 @@ public sealed class WallpaperController(SettingsStore store, Settings initial, I
         {
             foreach (var file in unclaimed) TryDelete(file);
             gate.Release();
+        }
+    }
+
+    /// <summary>Takes the next topic in the shuffled order, so displays get different topics when there are
+    /// enough. A topic without photos is skipped while others are left to try.</summary>
+    private static async Task<Photo> FetchNextTopicAsync(IPhotoSource source, Queue<string> topics, Display display,
+        CancellationToken token, IReadOnlySet<string> used)
+    {
+        for (var left = topics.Count; ; left--)
+        {
+            var topic = topics.Dequeue();
+            topics.Enqueue(topic);
+            try { return await source.FetchAsync(topic, display.Width, display.Height, token, used); }
+            catch (PhotoSourceException ex) when (ex.NoMatch && left > 1) { }
         }
     }
 

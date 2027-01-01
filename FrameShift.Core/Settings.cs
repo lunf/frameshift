@@ -11,6 +11,11 @@ public sealed record Settings
     public bool SamePictureOnAllMonitors { get; init; }
     public static IReadOnlyList<int> AllowedIntervals { get; } = Array.AsReadOnly(new[] { 0, 15, 30, 60, 180, 360, 1440 });
     public static int NormalizeInterval(int value) => AllowedIntervals.Contains(value) ? value : 60;
+
+    /// <summary>Splits comma-separated topics, dropping blanks and duplicates. Empty means any subject.</summary>
+    public static IReadOnlyList<string> SplitTopics(string topics) =>
+        topics.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 }
 
 public sealed class SettingsStore(string directory)

@@ -14,10 +14,13 @@ public interface IPhotoSource
     Task DownloadAsync(Photo photo, string destination, CancellationToken token);
 }
 
-public sealed class PhotoSourceException(string message, bool isTransient = false, TimeSpan? retryAfter = null) : Exception(message)
+public sealed class PhotoSourceException(string message, bool isTransient = false, TimeSpan? retryAfter = null,
+    bool noMatch = false) : Exception(message)
 {
     public bool IsTransient { get; } = isTransient;
     public TimeSpan? RetryAfter { get; } = retryAfter;
+    /// <summary>The source works but has no photos for the topic, so another topic may succeed.</summary>
+    public bool NoMatch { get; } = noMatch;
 }
 
 public sealed class UnsplashSource(HttpClient api, HttpClient images, Func<string?> accessKey,
@@ -109,7 +112,7 @@ public sealed class UnsplashSource(HttpClient api, HttpClient images, Func<strin
         if (rateLimited && (retryAfter is null || retryAfter < TimeSpan.FromMinutes(1)))
             retryAfter = TimeSpan.FromHours(1);
         response.Dispose();
-        throw new PhotoSourceException(message, transient, retryAfter);
+        throw new PhotoSourceException(message, transient, retryAfter, response.StatusCode == HttpStatusCode.NotFound);
     }
 
     public static string AddQuery(string url, string query) => url + (url.Contains('?') ? "&" : "?") + query;
@@ -134,7 +137,7 @@ public sealed class LocalFolderSource(string folder) : IPhotoSource
             .Where(p => new[] { ".jpg", ".jpeg", ".png", ".bmp" }.Contains(Path.GetExtension(p).ToLowerInvariant()))
             .Where(p => string.IsNullOrWhiteSpace(topic) || Path.GetFileNameWithoutExtension(p).Contains(topic, StringComparison.OrdinalIgnoreCase))
             .ToArray();
-        if (files.Length == 0) throw new PhotoSourceException("No images matched that topic in the folder. Try an empty topic for all images. Your previous settings have been kept.");
+        if (files.Length == 0) throw new PhotoSourceException("No images matched that topic in the folder. Try an empty topic for all images. Your previous settings have been kept.", noMatch: true);
         var unused = files.Where(p => used?.Contains(Path.GetFileName(p)) != true).ToArray();
         if (unused.Length > 0) files = unused;
         var path = files[Random.Shared.Next(files.Length)];
