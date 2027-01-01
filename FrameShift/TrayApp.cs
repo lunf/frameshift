@@ -275,12 +275,12 @@ internal sealed class TrayApp : ApplicationContext
         try
         {
             using var dialog = new InputDialog("Change topic", controller.CurrentSettings.Source == "Local"
-                ? "Match photo filenames in your folder. Leave empty to use all photos."
-                : "Choose a subject for every wallpaper, such as mountains or architecture. Leave empty for any subject.", controller.CurrentSettings.Topic);
+                ? "Match photo filenames in your folder. Separate several topics with commas to pick one at random each time. Leave empty to use all photos."
+                : "Choose a subject, such as mountains. Separate several with commas to pick one at random each time. Leave empty for any subject.", controller.CurrentSettings.Topic);
             if (dialog.ShowDialog() == DialogResult.OK) value = dialog.Value;
         }
         finally { EndDialog(); }
-        if (value is not null) await StartRefreshAsync(controller.CurrentSettings with { Topic = value });
+        if (value is not null) await StartRefreshAsync(controller.CurrentSettings with { Topic = string.Join(", ", Settings.SplitTopics(value)) });
     }
 
     private async Task ChooseFolderAsync()

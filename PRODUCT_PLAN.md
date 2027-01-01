@@ -42,6 +42,7 @@ A small Windows tray app that fetches photos from Unsplash and sets them as the 
 
 - [x] Start with Windows (opt-in, current-user registry `Run` key)
 - [x] Settings menu: Configure API, refresh interval (manual / 15 min / 30 min / 1 h / 3 h / 6 h / daily), and Start with Windows
+- [x] Several comma-separated topics, with one picked at random for each change
 - [ ] Dropdown of Unsplash's official topics instead of free text
 - [x] Custom tray icon (green ring, also embedded in the executable)
 - [x] Animated loading ring and quiet offline recovery with retry backoff
@@ -119,7 +120,7 @@ UnsplashWallpaper/
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `Topic` | string | `"nature"` | Empty = random from any topic |
+| `Topic` | string | `"nature"` | Empty = random from any topic; commas separate several topics |
 | `IntervalMinutes` | int | `60` | v2 |
 | `StartWithWindows` | bool | `false` | v2 |
 

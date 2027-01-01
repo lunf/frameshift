@@ -19,7 +19,7 @@ internal sealed class InputDialog : Form
         BackColor = Color.FromArgb(248, 249, 251);
         var label = new Label { Text = description, Location = new Point(22, 18), Size = new Size(426, secret ? 148 : 58) };
         input = new TextBox { Text = value, Location = new Point(24, secret ? 177 : 85), Width = 422,
-            UseSystemPasswordChar = secret, MaxLength = secret ? 256 : 200 };
+            UseSystemPasswordChar = secret, MaxLength = secret ? 256 : 500 };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Size = new Size(90, 32),
             Location = new Point(256, ClientSize.Height - 52) };
         var accept = new Button { Text = secret ? "Save key" : "Apply topic", DialogResult = DialogResult.OK,

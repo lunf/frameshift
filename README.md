@@ -31,7 +31,7 @@ Look for the **green ring** in the Windows tray, including the hidden icons (`^`
 
 Right-click the ring and choose **Photo source → Local photo folder…**. Supports JPG, PNG, and BMP images in that folder, without changing the originals.
 
-**Change topic…** filters filenames. Leave it empty to use all photos. Subfolders are not included.
+**Change topic…** filters filenames. Separate several topics with commas to use one at random each time. Leave it empty to use all photos. Subfolders are not included.
 
 ### 🌄 Unsplash
 
@@ -49,6 +49,10 @@ Use `.env.local.example` as a template if needed. Keep `.env.local` private; it 
 
 Choose **Photo source → Unsplash** to use it. Unsplash's [API guidelines](https://help.unsplash.com/en/articles/2511245-unsplash-api-guidelines) exclude wallpaper apps; this integration requires separate authorization.
 
+## 🔎 Several topics
+
+Separate topics with commas in **Change topic…**, such as `mountains, sea, city lights`. Each wallpaper change picks one at random. Topics without photos are skipped. Monitors showing different pictures get different topics when there are enough.
+
 ## 🖥️ Multiple monitors
 
 Each monitor gets its own picture, sized to fit it. Portrait monitors get portrait photos from Unsplash. All monitors change together, and a monitor you connect later gets its own picture within a few seconds.
@@ -65,7 +69,7 @@ Each picture uses two Unsplash API requests, so three monitors use six per chang
 |---|---|
 | 🔄 Left-click the ring | Change wallpaper |
 | ☰ Right-click the ring | Open the menu |
-| 🔎 Change topic… | Choose a subject or local filename filter |
+| 🔎 Change topic… | Choose one or more subjects or local filename filters, separated by commas |
 | 🖼️ Photo source | Choose a source; open photo and photographer links |
 | 🔑 Settings → Configure API… | Save your API key for future launches |
 | ⏱️ Settings → Refresh interval | Choose manual, 15/30 minutes, 1/3/6 hours, or daily |
