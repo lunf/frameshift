@@ -41,7 +41,19 @@ try {
 
     & $compiler '/Qp' "/DAppVersion=$version" "/DPublishDir=$publishDirectory" "/O$outputDirectory" 'installer/FrameShift.iss'
     if ($LASTEXITCODE -ne 0) { throw 'The installer build failed.' }
-    Get-Item -LiteralPath (Join-Path $outputDirectory "FrameShift-v$version-Setup.exe") | Select-Object FullName, Length
+    $installer = Get-Item -LiteralPath (Join-Path $outputDirectory "FrameShift-v$version-Setup.exe")
+
+    # Remove other versions only now, so a failed build never leaves the folder without an installer.
+    Get-ChildItem -LiteralPath $outputDirectory -File -Filter 'FrameShift-v*-Setup.exe' |
+        Where-Object { $_.Name -ne $installer.Name } |
+        ForEach-Object {
+            try {
+                Remove-Item -LiteralPath $_.FullName -Force
+                Write-Output "Removed old installer: $($_.Name)"
+            }
+            catch { Write-Warning "Could not remove an old installer: $($_.Exception.Message)" }
+        }
+    $installer | Select-Object FullName, Length
 }
 finally {
     Pop-Location
