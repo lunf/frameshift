@@ -1,6 +1,6 @@
 ![Frame Shift preview](FrameShift/Assets/app-preview.png)
 
-# Frame Shift v1.3.0
+# Frame Shift v1.4.0
 
 [![Tests](https://github.com/lunf/frameshift/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/lunf/frameshift/actions/workflows/tests.yml)
 
@@ -8,14 +8,14 @@ A lightweight Windows tray app that updates your desktop wallpaper with photos f
 
 ## 🚀 Get started
 
-**📥 Install it:** run `FrameShift-v1.3.0-Setup.exe`. It installs for your Windows account without administrator rights, includes .NET, and adds a Start menu shortcut and an uninstaller. See [Build the installer](#-build-the-installer) to create it.
+**📥 Install it:** run `FrameShift-v1.4.0-Setup.exe`. It installs for your Windows account without administrator rights, includes .NET, and adds a Start menu shortcut and an uninstaller. See [Build the installer](#-build-the-installer) to create it.
 
 **▶️ Run a release:** extract a ZIP and open `FrameShift.exe`:
 
 - **Standalone — .NET included:** runs without installing .NET.
 - **Small — requires .NET 10:** install the [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) first.
 
-Release files are in `artifacts/releases` and include `v1.3.0` in their names.
+Release files are in `artifacts/releases` and include `v1.4.0` in their names.
 
 **💻 Run from source:** install the .NET 10 SDK, open a terminal in the project folder, and run:
 
@@ -105,7 +105,7 @@ Install [Inno Setup](https://jrsoftware.org/isdl.php) 6.3 or later (`winget inst
 .\tools\build-installer.ps1
 ```
 
-This creates `artifacts/installer/FrameShift-v1.3.0-Setup.exe`. Copy it elsewhere to keep it, because `publish-release.ps1` clears old folders under `artifacts`. The installer contains only the app, never your API key.
+This creates `artifacts/installer/FrameShift-v1.4.0-Setup.exe`. Copy it elsewhere to keep it, because `publish-release.ps1` clears old folders under `artifacts`. The installer contains only the app, never your API key.
 
 To update, exit Frame Shift and run the newer installer. If **Start with Windows** is already on, the installer offers to keep it on for the installed copy. Uninstalling keeps your settings, saved wallpapers, and API key.
 
